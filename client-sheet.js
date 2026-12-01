@@ -7,14 +7,15 @@
   const LIVE=!!(cfg.supabaseUrl&&cfg.anonKey)&&!/[?&]demo\b/.test(location.search);
   const sb=()=>window.VIRTUOSO&&window.VIRTUOSO.client;
   const isAdm=()=>state.user&&state.user.type==='admin';
-  const X={tab:'sheet',rows:null,loading:false,err:'',q:'',uid:null,busy:false,sheet:null,old:false};
+  const X={tab:'sheet',rows:null,loading:false,err:'',q:'',uid:null,busy:false,sheet:null,old:false,view:'clients'};
+  const TC='tc:',codes=()=>X.view==='codes',label=n=>n.startsWith(TC)?n.slice(3):(n||OLD);
   const OLD='Earlier client list';
   setInterval(()=>{const u=state.user?state.user.id:null;if(u!==X.uid){X.uid=u;X.rows=null;X.err='';X.sheet=null}},700);
   const colNo=l=>[...l].reduce((n,c)=>n*26+c.charCodeAt(0)-64,0);
   const colL=n=>{let s='';while(n){n--;s=String.fromCharCode(65+n%26)+s;n=Math.floor(n/26)}return s};
   const sn=r=>r.sheet||'';
-  function sheets(){const m=new Map();X.rows.forEach(r=>{if(!m.has(sn(r)))m.set(sn(r),r.sheet_order??100)});return [...m].sort((a,b)=>a[1]-b[1]).map(x=>x[0])}
-  const cur=()=>{const l=sheets();return l.includes(X.sheet)?X.sheet:(l[0]||'')};
+  function sheets(){const m=new Map();X.rows.forEach(r=>{if(sn(r).startsWith(TC)===codes()&&!m.has(sn(r)))m.set(sn(r),r.sheet_order??100)});return [...m].sort((a,b)=>a[1]-b[1]).map(x=>x[0])}
+  const cur=()=>{const l=sheets();return l.includes(X.sheet)?X.sheet:(l.length?l[0]:null)};
   const mine=()=>{const c=cur();return X.rows.filter(r=>sn(r)===c)};
   const head=p=>(mine().find(r=>r.pos===p)||{cells:{},fills:{}});
   const data=()=>mine().filter(r=>r.pos>0).sort((a,b)=>a.pos-b.pos);
@@ -43,11 +44,11 @@
     let h=k.argb?k.argb.slice(-6):THEME[k.theme];if(!h)return '';
     if(k.tint){const t=k.tint;h=[0,2,4].map(i=>{let v=parseInt(h.substr(i,2),16);v=Math.round(t<0?v*(1+t):v+(255-v)*t);return v.toString(16).padStart(2,'0')}).join('')}
     h='#'+h.toLowerCase();return h==='#ffffff'?'':safeFill(h)}
-  function textOf(v,fmt){
+  function textOf(v,fmt,blank){
     if(v==null)return '';
     if(v instanceof Date){const d=v.getUTCDate(),m=v.getUTCMonth(),y=v.getUTCFullYear(),M=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][m];
       return /mmm/i.test(fmt||'')?(/d/i.test(fmt)?d+'-':'')+M+(/y/i.test(fmt)?'-'+String(y).slice(2):''):String(d).padStart(2,'0')+'/'+String(m+1).padStart(2,'0')+'/'+y}
-    if(typeof v==='object'){if(v.richText)return v.richText.map(t=>t.text).join('');if('result'in v||'formula'in v||'sharedFormula'in v)return v.result===undefined?'0':textOf(v.result,fmt);/* the reader drops a saved result of 0 */if('text'in v)return textOf(v.text,fmt);if(v.error)return v.error;return ''}
+    if(typeof v==='object'){if(v.richText)return v.richText.map(t=>t.text).join('');if('result'in v||'formula'in v||'sharedFormula'in v)return v.result===undefined?(blank?'':'0'):textOf(v.result,fmt);/* the reader drops a saved result of 0 */if('text'in v)return textOf(v.text,fmt);if(v.error)return v.error;return ''}
     return String(v);
   }
   const SECRET=/pass ?word\s*[:=\-]|\b(pwd?|pin)\s*[:=]|pass ?word\s+is\b/i;
@@ -70,10 +71,24 @@
     for(let i=hr+1;i<=last;i++)out.push({pos:i-hr,...trim(raw[i])});
     return out.map(r=>({...r,sheet:ws.name.slice(0,80),sheet_order:order}));
   }
+  /* Task codes workbook: every visible sheet; the heading row is the first of the top five rows with three or more filled cells (none on a notes sheet). */
+  function readCodes(ws,order){
+    const raw=[];let last=0,hr=0;
+    ws.eachRow({includeEmpty:true},(row,i)=>{const cells={},fills={};
+      row.eachCell({includeEmpty:true},(c,n)=>{if(n>50)return;const k=colL(n),f=fillOf(c);if(f)fills[k]=f;if(c.isMerged&&c.master.address!==c.address)return;
+        let t=textOf(c.value,c.numFmt,true).slice(0,2000);if(SECRET.test(t))t='Not stored (password)';if(t!=='')cells[k]=t});
+      raw[i]={cells,fills};if(Object.keys(cells).length){last=i;if(!hr&&i<=5&&Object.keys(cells).length>=3)hr=i}});
+    if(!last)return null;
+    const at=i=>raw[i]||{cells:{},fills:{}},top={cells:{},fills:{}};
+    for(let i=1;i<hr;i++)Object.entries(at(i).cells).forEach(([k,v])=>{top.cells[k]=top.cells[k]?top.cells[k]+'\n'+v:v});
+    const out=[{pos:-1,...top},{pos:0,...(hr?at(hr):{cells:{},fills:{}})}];
+    for(let i=hr+1;i<=last;i++)out.push({pos:i-hr,...at(i)});
+    return out.map(r=>({...r,sheet:(TC+ws.name).slice(0,80),sheet_order:order}));
+  }
   async function readBook(buf){
     const E=await loadEx(),wb=new E.Workbook();await wb.xlsx.load(buf);
-    const out=wb.worksheets.filter(w=>!w.state||w.state==='visible').map((w,i)=>readSheet(w,i+1)).filter(Boolean);
-    if(!out.length)throw new Error('No visible sheet with a "Client" heading was found.');
+    const out=wb.worksheets.filter(w=>!w.state||w.state==='visible').map((w,i)=>codes()?readCodes(w,i+1):readSheet(w,i+1)).filter(Boolean);
+    if(!out.length)throw new Error(codes()?'No filled sheet was found.':'No visible sheet with a "Client" heading was found.');
     return out;
   }
   const pick=document.createElement('input');pick.type='file';pick.accept='.xlsx';pick.id='xsFile';pick.hidden=true;document.body.appendChild(pick);
@@ -101,11 +116,11 @@
     load();
     if(X.err)return `<div class="panel"><div class="banner" role="alert">${esc(X.err)}</div><button class="btn sm" data-act="xsRetry">Try again</button></div>`;
     if(!X.rows)return '<div class="panel"><p class="note">Loading…</p></div>';
-    if(!X.rows.length&&X.old)return '<div class="panel"><p class="banner" role="alert">Run database migration 0044 in the Supabase SQL editor, then reload, to import the spreadsheet.</p></div>';
-    if(!X.rows.length)return `<div class="panel"><p>${isAdm()?'Drag the client list Excel file here, or use the button. Password columns are not read or saved.':'An administrator has not imported the client spreadsheet yet.'}</p>${isAdm()?`<button class="btn" data-act="xsImport" ${X.busy?'disabled':''}>${X.busy?'Importing…':'Import Excel file'}</button>`:''}</div>`;
+    if(!sheets().length&&X.old)return '<div class="panel"><p class="banner" role="alert">Run database migration 0044 in the Supabase SQL editor, then reload, to import the spreadsheet.</p></div>';
+    if(!sheets().length)return `<div class="panel"><p>${isAdm()?'Drag the '+(codes()?'project and task codes':'client list')+' Excel file here, or use the button. Password columns are not read or saved.':'An administrator has not imported this spreadsheet yet.'}</p>${isAdm()?`<button class="btn" data-act="xsImport" ${X.busy?'disabled':''}>${X.busy?'Importing…':'Import Excel file'}</button>`:''}</div>`;
     const list=sheets(),on=cur();
-    const bottom=`<div class="xsbot" role="tablist" aria-label="Sheets">${list.map(n=>`<button role="tab" aria-selected="${n===on}" data-act="xsSheet" data-v="${esc(n)}">${esc(n||OLD)}</button>`).join('')}</div>`;
-    const imp=!isAdm()?'':X.old?'<p class="banner" role="alert">To add the other tabs, run database migration 0044 in the Supabase SQL editor, then reload.</p>':list.every(n=>!n)?'<p class="note">Import an Excel file to add its tabs. Password columns are not read or saved. The sheet below is kept.</p>':'';
+    const bottom=`<div class="xsbot" role="tablist" aria-label="Sheets">${list.map(n=>`<button role="tab" aria-selected="${n===on}" data-act="xsSheet" data-v="${esc(n)}">${esc(label(n))}</button>`).join('')}</div>`;
+    const imp=!isAdm()?'':X.old?'<p class="banner" role="alert">To add the other tabs, run database migration 0044 in the Supabase SQL editor, then reload.</p>':!codes()&&list.every(n=>!n)?'<p class="note">Import an Excel file to add its tabs. Password columns are not read or saved. The sheet below is kept.</p>':'';
     const cols=columns(),h=head(0),t=head(-1),q=X.q.toLowerCase();
     const cell=(r,c,i)=>locked(c)?`<td class="lock">Not stored</td>`:`<td class="${i?'':'a'}" contenteditable="plaintext-only" spellcheck="false" data-id="${esc(r.id)}" data-col="${c}" aria-label="${esc((h.cells[c]||c)+', row '+r.pos)}"${css(r.fills&&r.fills[c])}>${esc(r.cells[c]||'')}</td>`;
     const body=data().map(r=>`<tr${q&&!Object.values(r.cells).join(' ').toLowerCase().includes(q)?' hidden':''}><th class="n">${r.pos}${isAdm()?`<button class="xsx" data-act="xsDel" data-id="${esc(r.id)}" aria-label="Delete row ${r.pos}">×</button>`:''}</th>${cols.map((c,i)=>cell(r,c,i)).join('')}</tr>`).join('');
@@ -114,7 +129,12 @@
       <div class="xswrap" id="xsWrap"><table class="xst"><thead><tr><th class="n"></th>${cols.map((c,i)=>`<th class="${i?'':'a'}"${css(t.fills&&t.fills[c])}>${esc(t.cells[c]||'')}</th>`).join('')}</tr><tr><th class="n">#</th>${cols.map((c,i)=>`<th class="${i?'':'a'}"${css(h.fills&&h.fills[c])}>${esc(h.cells[c]||'')}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>${bottom}</div>`;
   }
   const base=VIEWS.clientlist;
-  VIEWS.clientlist=function(){
+  VIEWS.taskcodes=function(){X.view='codes';
+    const hero=window.VIRTUOSO_UI&&VIRTUOSO_UI.hero?VIRTUOSO_UI.hero({title:'Task codes',sub:'The firm’s project and task codes, and requests for new ones.',icon:'folder',gold:5}):'<h2>Task codes</h2>';
+    return hero+sheet()};
+  if(typeof ICON!=='undefined')ICON.taskcodes='<path d="M3 6h6l2 2h10v11H3z"/><path d="M8 13h8M8 16h5"/>';
+  [NAV.adm,NAV.emp].forEach(nav=>{const g=nav&&nav.find(x=>x[0]==='Clients');if(g&&!g[1].some(x=>x[0]==='taskcodes'))g[1].splice(1,0,['taskcodes','Task codes'])});
+  VIEWS.clientlist=function(){X.view='clients';
     const tabs=`<div class="xstabs" role="tablist"><button class="btn sm${X.tab==='sheet'?'':' ghost'}" role="tab" data-act="xsTab" data-v="sheet">Spreadsheet</button><button class="btn sm${X.tab==='list'?'':' ghost'}" role="tab" data-act="xsTab" data-v="list">Client register</button></div>`;
     if(X.tab==='list')return tabs+base();
     const hero=window.VIRTUOSO_UI&&VIRTUOSO_UI.hero?VIRTUOSO_UI.hero({title:'Client list',sub:'The firm’s client spreadsheet, editable.',icon:'folder',gold:4}):'<h2>Client list</h2>';
@@ -128,7 +148,17 @@
   document.addEventListener('focusout',async e=>{const td=e.target;if(!td.matches||!td.matches('.xst td[contenteditable]'))return;
     const r=X.rows&&X.rows.find(x=>String(x.id)===td.dataset.id),c=td.dataset.col;if(!r||locked(c))return;
     const v=td.innerText.replace(/\n$/,'').slice(0,2000),old=r.cells[c]||'';if(v===old)return;r.cells[c]=v;
-    if(LIVE){const x=await sb().rpc('client_sheet_set',{p_id:r.id,p_col:c,p_val:v});if(x.error){r.cells[c]=old;td.textContent=old;toast('Could not save: '+x.error.message)}}});
+    if(LIVE){const x=await sb().rpc('client_sheet_set',{p_id:r.id,p_col:c,p_val:v});if(x.error){r.cells[c]=old;td.textContent=old;return toast('Could not save: '+x.error.message)}}
+    await route(r,c,v)});
+  /* New Requests: when "Requested By" is typed, fill an empty "Approver" from the routing table on the README sheet. */
+  async function route(r,c,v){
+    if(!sn(r).startsWith(TC)||r.pos<1)return;
+    const h=(X.rows.find(x=>sn(x)===sn(r)&&x.pos===0)||{cells:{}}).cells,col=re=>Object.keys(h).find(k=>re.test(String(h[k]).trim()));
+    const by=col(/^requested by$/i),ap=col(/^approver$/i);if(c!==by||!ap||r.cells[ap])return;
+    const notes=X.rows.filter(x=>sn(x)===TC+'README').sort((a,b)=>a.pos-b.pos),start=notes.findIndex(x=>x.cells.A==='Requester'&&x.cells.B==='Approver');if(start<0)return;
+    const hit=notes.slice(start+1).find(x=>String(x.cells.A||'').trim().toLowerCase()===v.trim().toLowerCase());if(!hit||!hit.cells.B)return;
+    if(LIVE){const x=await sb().rpc('client_sheet_set',{p_id:r.id,p_col:ap,p_val:hit.cells.B});if(x.error)return toast('Could not fill the approver: '+x.error.message)}
+    r.cells[ap]=hit.cells.B;const td=document.querySelector(`.xst td[data-id="${CSS.escape(String(r.id))}"][data-col="${ap}"]`);if(td)td.textContent=hit.cells.B}
   document.addEventListener('input',e=>{if(e.target.id!=='xsQ')return;X.q=e.target.value;const q=X.q.toLowerCase(),rows=data();
     document.querySelectorAll('.xst tbody tr').forEach((tr,i)=>{tr.hidden=!!q&&!Object.values(rows[i].cells).join(' ').toLowerCase().includes(q)})});
   /* Drag and drop for the Client list spreadsheet import.
@@ -189,7 +219,7 @@
       if(LIVE){const x=await sb().from('client_sheet').delete().eq('id',r.id);if(x.error)return toast('Could not delete: '+x.error.message)}X.rows.splice(X.rows.indexOf(r),1);return render()}
     if(a==='xsCsv'){const cols=columns(),cq=v=>{v=String(v||'');if(/^[=+\-@]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'};
       const csv=mine().slice().sort((x,y)=>x.pos-y.pos).map(r=>cols.map(c=>cq(r.cells[c])).join(',')).join('\r\n');
-      const l=document.createElement('a');l.href=URL.createObjectURL(new Blob(['﻿'+csv],{type:'text/csv'}));l.download=(cur()||'client-list').replace(/[^\w. -]+/g,'_')+'.csv';l.click();setTimeout(()=>URL.revokeObjectURL(l.href),5000)}
+      const l=document.createElement('a');l.href=URL.createObjectURL(new Blob(['﻿'+csv],{type:'text/csv'}));l.download=(cur()?label(cur()):'client-list').replace(/[^\w. -]+/g,'_')+'.csv';l.click();setTimeout(()=>URL.revokeObjectURL(l.href),5000)}
   },true);
   window.VIRTUOSO_SHEET={_state:()=>X};
 })();

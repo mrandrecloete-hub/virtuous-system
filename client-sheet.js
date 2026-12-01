@@ -79,7 +79,7 @@
     load();
     if(X.err)return `<div class="panel"><div class="banner" role="alert">${esc(X.err)}</div><button class="btn sm" data-act="xsRetry">Try again</button></div>`;
     if(!X.rows)return '<div class="panel"><p class="note">Loading…</p></div>';
-    if(!X.rows.length)return `<div class="panel"><p>${isAdm()?'Import the client list Excel file. The ITAS Password column is not read or saved.':'An administrator has not imported the client spreadsheet yet.'}</p>${isAdm()?`<button class="btn" data-act="xsImport" ${X.busy?'disabled':''}>${X.busy?'Importing…':'Import Excel file'}</button>`:''}</div>`;
+    if(!X.rows.length)return `<div class="panel"><p>${isAdm()?'Drag the client list Excel file here, or use the button. The ITAS Password column is not read or saved.':'An administrator has not imported the client spreadsheet yet.'}</p>${isAdm()?`<button class="btn" data-act="xsImport" ${X.busy?'disabled':''}>${X.busy?'Importing…':'Import Excel file'}</button>`:''}</div>`;
     const cols=columns(),h=head(0),t=head(-1),q=X.q.toLowerCase();
     const cell=(r,c,i)=>locked(c)?`<td class="lock">Not stored</td>`:`<td class="${i?'':'a'}" contenteditable="plaintext-only" spellcheck="false" data-id="${esc(r.id)}" data-col="${c}" aria-label="${esc((h.cells[c]||c)+', row '+r.pos)}"${css(r.fills&&r.fills[c])}>${esc(r.cells[c]||'')}</td>`;
     const body=data().map(r=>`<tr${q&&!Object.values(r.cells).join(' ').toLowerCase().includes(q)?' hidden':''}><th class="n">${r.pos}${isAdm()?`<button class="xsx" data-act="xsDel" data-id="${esc(r.id)}" aria-label="Delete row ${r.pos}">×</button>`:''}</th>${cols.map((c,i)=>cell(r,c,i)).join('')}</tr>`).join('');
@@ -105,6 +105,51 @@
     if(LIVE){const x=await sb().rpc('client_sheet_set',{p_id:r.id,p_col:c,p_val:v});if(x.error){r.cells[c]=old;td.textContent=old;toast('Could not save: '+x.error.message)}}});
   document.addEventListener('input',e=>{if(e.target.id!=='xsQ')return;X.q=e.target.value;const q=X.q.toLowerCase(),rows=data();
     document.querySelectorAll('.xst tbody tr').forEach((tr,i)=>{tr.hidden=!!q&&!Object.values(rows[i].cells).join(' ').toLowerCase().includes(q)})});
+  /* Drag and drop for the Client list spreadsheet import.
+     Passes a dropped .xlsx file to the existing import (pick). */
+  (function () {
+    const button = () => document.querySelector('[data-act="xsImport"]');
+    const panel = () => button()?.closest('.panel');
+    const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
+
+    const style = document.createElement('style');
+    style.textContent =
+      '.xs-drag{outline:3px dashed #1646b8;outline-offset:-8px;background:#e3ecff!important}';
+    document.head.appendChild(style);
+
+    const clear = () =>
+      document.querySelectorAll('.xs-drag').forEach(el => el.classList.remove('xs-drag'));
+
+    // Active only while the import button is on screen.
+    document.addEventListener('dragover', e => {
+      const p = panel();
+      if (!p || !hasFiles(e)) return;
+      e.preventDefault(); // stops the browser opening the file
+      e.dataTransfer.dropEffect = 'copy';
+      p.classList.add('xs-drag');
+    });
+
+    document.addEventListener('dragleave', e => {
+      if (!e.relatedTarget) clear(); // pointer left the window
+    });
+
+    document.addEventListener('drop', e => {
+      clear();
+      if (!panel() || !hasFiles(e)) return;
+      e.preventDefault();
+      const files = e.dataTransfer.files;
+      if (files.length !== 1 || !/\.xlsx$/i.test(files[0].name)) {
+        alert('Drop one Excel file (.xlsx).');
+        return;
+      }
+      if (button().disabled) return; // an import is already running
+      const transfer = new DataTransfer();
+      transfer.items.add(files[0]);
+      pick.files = transfer.files;
+      pick.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  })();
+
   document.addEventListener('click',async e=>{const b=e.target.closest&&e.target.closest('[data-act^="xs"]');if(!b)return;const a=b.dataset.act;
     if(a==='xsTab'){X.tab=b.dataset.v;return render()}
     if(a==='xsRetry'){X.err='';return render()}

@@ -89,3 +89,4 @@ CLIENT SPREADSHEET (Dec 2026, owner's request: the 2022 client list Excel in the
 CLIENT SPREADSHEET DRAG AND DROP (v166, Dec 2026): while the Import button is shown (admin, empty sheet), one .xlsx can be dropped anywhere on the page; it goes through the same import.
 
 CLIENT SPREADSHEET TABS (v167, Dec 2026, owner's request): bottom tabs, one per VISIBLE worksheet of the imported workbook (hidden sheets are not imported); heading row = first row with a 'Client' cell in columns A-C; password columns (any heading above/at the heading row) and cells containing a written password are never stored; re-import adds only missing tabs; the earlier single sheet stays as 'Earlier client list' (sheet ''). Needs migration 0044.
+v168: the admin's 'Import tabs from Excel' button stays in the sheet toolbar so further workbooks can be added.

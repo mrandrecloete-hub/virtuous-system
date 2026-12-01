@@ -10,7 +10,7 @@
   const isAdm=()=>state.user&&state.user.type==='admin';
   const ITERS=600000,IDLE=5*60*1000,MIN=12;
   const V={};
-  const fresh=()=>Object.assign(V,{uid:state.user?state.user.id:null,ready:false,loading:false,err:'',can:false,meta:null,access:[],people:[],key:null,items:null,q:'',show:null,edit:null,imp:null,busy:false,msg:'',f:{},last:Date.now()});
+  const fresh=()=>Object.assign(V,{uid:state.user?state.user.id:null,ready:false,loading:false,err:'',can:false,meta:null,access:[],people:[],key:null,items:null,q:'',show:null,all:false,edit:null,imp:null,busy:false,msg:'',f:{},last:Date.now()});
   fresh();
   const enc=new TextEncoder(),dec=new TextDecoder();
   const b64=u=>{let s='';u=new Uint8Array(u);for(let i=0;i<u.length;i++)s+=String.fromCharCode(u[i]);return btoa(s)};
@@ -50,7 +50,7 @@
     try{const d=await DB.start();if(uid!==V.uid)return;Object.assign(V,d,{ready:true})}
     catch(e){V.err=/itas_|schema cache|does not exist/i.test(e.message)?'The ITAS vault needs database migration 0047. Run it in the Supabase SQL editor, then reload.':'Could not load: '+e.message}
     V.loading=false;redraw()}
-  const lock=why=>{V.key=null;V.items=null;V.show=null;V.edit=null;V.imp=null;V.f={};V.msg=why||''};
+  const lock=why=>{V.key=null;V.items=null;V.show=null;V.all=false;V.edit=null;V.imp=null;V.f={};V.msg=why||''};
   setInterval(()=>{if((state.user?state.user.id:null)!==V.uid){fresh();return}if(V.key&&!V.busy&&Date.now()-V.last>IDLE){lock('Locked after 5 minutes without use.');redraw()}},1000);
 
   async function unlockWith(key){
@@ -123,9 +123,9 @@
         <div class="ivbar">${btn('ivDoImport',V.busy?'Importing…':'Import',p&&p.out.length?'':'disabled')}${btn('ivCancel','Cancel','','ghost')}</div></div>`}
     if(V.edit)return `<form class="panel ivx" data-ivform="ivSave"><h3>${V.edit==='new'?'Add a login':'Edit login'}</h3>${msg()}${inp('client','Client name')}${inp('username','ITAS username')}${inp('password','ITAS password')}${inp('note','Representative or note')}<div class="ivbar"><button class="btn" ${V.busy?'disabled':''}>Save</button>${btn('ivCancel','Cancel','','ghost')}</div></form>`;
     const q=V.q.toLowerCase(),match=x=>(x.client+' '+x.username+' '+x.note).toLowerCase().includes(q);
-    return `<div class="panel ivx">${msg()}<div class="ivbar"><input type="search" id="ivQ" placeholder="Search client or username…" value="${esc(V.q)}" aria-label="Search the vault" autocomplete="off"><span class="grow"></span>${btn('ivImport','Import from Excel')}${btn('ivNew','Add login','','ghost')}${btn('ivLock','Lock','','ghost')}</div>
+    return `<div class="panel ivx">${msg()}<div class="ivbar"><input type="search" id="ivQ" placeholder="Search client or username…" value="${esc(V.q)}" aria-label="Search the vault" autocomplete="off"><span class="grow"></span>${btn('ivAll',V.all?'Hide all':'Show all',`aria-pressed="${V.all}"`,'ghost')}${btn('ivImport','Import from Excel')}${btn('ivNew','Add login','','ghost')}${btn('ivLock','Lock','','ghost')}</div>
       <p class="note">${V.items.length} login(s). Never shared with the Google Sheet. Locks after 5 minutes without use.</p>
-      <div class="ivwrap"><table><thead><tr><th>Client</th><th>Username</th><th>Password</th><th>Note</th><th></th></tr></thead><tbody>${V.items.map(x=>`<tr data-s="${esc((x.client+' '+x.username+' '+x.note).toLowerCase())}"${q&&!match(x)?' hidden':''}><td>${esc(x.client)}</td>${x.bad?'<td colspan="3">Cannot be read with this passphrase</td>':`<td>${esc(x.username)} ${btn('ivCopyU','Copy',`data-id="${x.id}" aria-label="Copy username for ${esc(x.client)}"`,'ghost')}</td><td><span class="ivpw">${V.show===x.id?esc(x.password):'••••••••'}</span> ${btn('ivShow',V.show===x.id?'Hide':'Show',`data-id="${x.id}"`,'ghost')} ${btn('ivCopy','Copy',`data-id="${x.id}" aria-label="Copy password for ${esc(x.client)}"`,'ghost')}</td><td>${esc(x.note||'')}</td>`}<td>${x.bad?'':btn('ivEdit','Edit',`data-id="${x.id}"`,'ghost')} ${btn('ivDel','Delete',`data-id="${x.id}"`,'ghost')}</td></tr>`).join('')}</tbody></table></div>
+      <div class="ivwrap"><table><thead><tr><th>Client</th><th>Username</th><th>Password</th><th>Note</th><th></th></tr></thead><tbody>${V.items.map(x=>`<tr data-s="${esc((x.client+' '+x.username+' '+x.note).toLowerCase())}"${q&&!match(x)?' hidden':''}><td>${esc(x.client)}</td>${x.bad?'<td colspan="3">Cannot be read with this passphrase</td>':`<td>${esc(x.username)} ${btn('ivCopyU','Copy',`data-id="${x.id}" aria-label="Copy username for ${esc(x.client)}"`,'ghost')}</td><td><span class="ivpw">${V.all||V.show===x.id?esc(x.password):'••••••••'}</span> ${V.all?'':btn('ivShow',V.show===x.id?'Hide':'Show',`data-id="${x.id}"`,'ghost')} ${btn('ivCopy','Copy',`data-id="${x.id}" aria-label="Copy password for ${esc(x.client)}"`,'ghost')}</td><td>${esc(x.note||'')}</td>`}<td>${x.bad?'':btn('ivEdit','Edit',`data-id="${x.id}"`,'ghost')} ${btn('ivDel','Delete',`data-id="${x.id}"`,'ghost')}</td></tr>`).join('')}</tbody></table></div>
       ${isAdm()?`<details><summary>Change the passphrase</summary><form data-ivform="ivRekey">${inp('n1','New passphrase','password')}${inp('n2','Type it again','password')}<button class="btn sm" ${V.busy?'disabled':''}>Change passphrase</button></form></details>`:''}${people()}${isAdm()?`<details><summary>Delete the whole vault</summary><p class="note">Removes every saved login and the passphrase.</p>${btn('ivReset','Delete vault','','ghost')}</details>`:''}</div>`}
 
   async function work(fn){if(V.busy)return;V.busy=true;V.msg='';V.last=Date.now();redraw();try{await fn()}catch(e){V.msg=e.message||'Something went wrong'}V.busy=false;V.last=Date.now();redraw()}
@@ -160,6 +160,7 @@
     else if(a==='ivCancel'){V.imp=null;V.edit=null;V.f={};V.msg='';redraw()}
     else if(a==='ivNew'){V.edit='new';V.f={};V.msg='';redraw()}
     else if(a==='ivEdit'&&it){V.edit=it.id;V.f={client:it.client,username:it.username,password:it.password,note:it.note||''};V.msg='';DB.note('reveal',it.client);redraw()}
+    else if(a==='ivAll'){V.all=!V.all;V.show=null;if(V.all)DB.note('reveal','All passwords');redraw()}
     else if(a==='ivShow'&&it){V.show=V.show===it.id?null:it.id;if(V.show)DB.note('reveal',it.client);redraw()}
     else if((a==='ivCopy'||a==='ivCopyU')&&it){const pw=a==='ivCopy';navigator.clipboard.writeText(pw?it.password:it.username).then(()=>{toast((pw?'Password':'Username')+' copied');if(pw)DB.note('copy',it.client)},()=>toast('Could not copy. Use Show instead.'))}
     else if(a==='ivDel'&&it){if(confirm('Delete the login for '+it.client+'?'))work(async()=>{await DB.del(it.id);V.items=V.items.filter(x=>x!==it);DB.note('delete',it.client)})}

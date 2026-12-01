@@ -14,7 +14,7 @@
   const colNo=l=>[...l].reduce((n,c)=>n*26+c.charCodeAt(0)-64,0);
   const colL=n=>{let s='';while(n){n--;s=String.fromCharCode(65+n%26)+s;n=Math.floor(n/26)}return s};
   const sn=r=>r.sheet||'';
-  function sheets(){const m=new Map();X.rows.forEach(r=>{if(sn(r).startsWith(TC)===codes()&&!m.has(sn(r)))m.set(sn(r),r.sheet_order??100)});return [...m].sort((a,b)=>a[1]-b[1]).map(x=>x[0])}
+  function sheets(){const m=new Map();X.rows.forEach(r=>{if(!sn(r).startsWith('afs:')&&sn(r).startsWith(TC)===codes()&&!m.has(sn(r)))m.set(sn(r),r.sheet_order??100)});return [...m].sort((a,b)=>a[1]-b[1]).map(x=>x[0])}
   const cur=()=>{const l=sheets();return l.includes(X.sheet)?X.sheet:(l.length?l[0]:null)};
   const mine=()=>{const c=cur();return X.rows.filter(r=>sn(r)===c)};
   const head=p=>(mine().find(r=>r.pos===p)||{cells:{},fills:{}});

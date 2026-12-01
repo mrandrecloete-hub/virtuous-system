@@ -81,8 +81,9 @@
     catch(e){A.err='Could not load the tracker: '+e.message+' (it needs database migration 0044).'}
     A.loading=false;render();
   }
-  let seq=0;
+  let seq=0,changes=0;
   async function insert(rows){
+    changes++;
     if(!LIVE){const got=rows.map(r=>({id:'aq'+(++seq),...r}));A.rows.push(...got);return got}
     const got=[];for(let i=0;i<rows.length;i+=50){const r=await sb().from('client_sheet').insert(rows.slice(i,i+50)).select(SEL);if(r.error)throw new Error(r.error.message);got.push(...r.data)}A.rows.push(...got);return got;
   }
@@ -197,7 +198,7 @@
     const S=cfg(),ed=isAdm();
     return `<p class="note">${ed?'Used by every calculation on this page.':'Only an administrator can change these.'}</p><div class="aqwrap"><table class="aqt"><tbody>${SET.map(([k,l])=>`<tr><th>${esc(l)}</th><td class="${ed?'in':''}"${ed?` contenteditable="plaintext-only" data-set="${k}" aria-label="${esc(l)}"`:''}>${esc(S[k])}</td></tr>`).join('')}</tbody></table></div>`;
   }
-  const start=()=>{const r=of('start'),ed=isAdm();return `<p class="banner">These notes came from the spreadsheet. This page does not sync with the Google Sheet: its scheduled tasks do not update the app. Use “Record today's figures” on a log tab instead.</p>${ed?'<p class="note">Click a paragraph to edit it; a change is saved when you leave it.</p>':''}${r.map(x=>`<p class="aqn"${ed?` contenteditable="plaintext-only" data-note="${esc(x.id)}"`:''}>${esc(x.cells.A)}</p>`).join('')}${ed?'<button class="btn sm ghost" data-act="aqAddNote">Add paragraph</button>':''}`};
+  const start=()=>{const r=of('start'),ed=isAdm();return `<p class="banner">These notes came from the spreadsheet. Unless two-way sync has been switched on in the Google Sheet (App sync menu), changes there do not appear here.</p>${ed?'<p class="note">Click a paragraph to edit it; a change is saved when you leave it.</p>':''}${r.map(x=>`<p class="aqn"${ed?` contenteditable="plaintext-only" data-note="${esc(x.id)}"`:''}>${esc(x.cells.A)}</p>`).join('')}${ed?'<button class="btn sm ghost" data-act="aqAddNote">Add paragraph</button>':''}`};
   const TABS=[['start','Start here'],['dash','Dashboard'],['list','To complete'],['weekly','Weekly log'],['monthly','Monthly log'],['settings','Settings']];
   VIEWS.afs=function(){
     load();
@@ -214,7 +215,8 @@
   /* ---------- saving ---------- */
   async function save(r,k,v){
     const old=r.cells[k]||'';if(v===old)return true;r.cells[k]=v;
-    if(LIVE){const x=await sb().rpc('client_sheet_set',{p_id:r.id,p_col:k,p_val:v});if(x.error){r.cells[k]=old;toast('Could not save: '+x.error.message);return false}}
+    changes++;
+    if(LIVE){saving++;const x=await sb().rpc('client_sheet_set',{p_id:r.id,p_col:k,p_val:v});saving--;if(x.error){r.cells[k]=old;toast('Could not save: '+x.error.message);return false}}
     return true;
   }
   const find=id=>(A.rows||[]).find(r=>String(r.id)===id);
@@ -265,6 +267,20 @@
       const csv=[['#',...COLS.map(c=>c[1])],...clients().map(r=>{const o=calc(r.cells,S);return[r.pos,...COLS.map(([k,,kind])=>kind==='c'?disp(k,o[k]):kind==='d'?show(r.cells[k]):r.cells[k])]})].map(x=>x.map(q).join(',')).join('\r\n');
       const l=document.createElement('a');l.href=URL.createObjectURL(new Blob(['﻿'+csv],{type:'text/csv'}));l.download='AFS-tracker.csv';l.click();setTimeout(()=>URL.revokeObjectURL(l.href),5000)}
   },true);
+
+  /* Pick up changes made by other people or by the sheet sync while the page is open. */
+  let saving=0;
+  async function refetch(){
+    if(!LIVE||!A.rows||A.loading||A.busy||saving||document.hidden||!onPage())return;
+    const a=document.activeElement;if(a&&a.closest&&a.closest('[data-aq-page]')&&a.matches('input,select,[contenteditable]'))return;
+    const before=A.rows,stamp=changes;
+    try{const all=[];for(let f=0;;f+=500){const r=await sb().from('client_sheet').select(SEL).like('sheet','afs:%').order('sheet').order('pos').range(f,f+499);if(r.error)return;all.push(...r.data);if(r.data.length<500)break}
+      if(stamp!==changes||saving||A.rows!==before)return;
+      const sig=l=>JSON.stringify(l.map(r=>[r.id,r.pos,Object.entries(r.cells).sort()]).sort((x,y)=>String(x[0]).localeCompare(String(y[0]))));
+      const now=document.activeElement;if(now&&now.closest&&now.closest('[data-aq-page]')&&now.matches('input,select,[contenteditable]'))return;
+      if(sig(all)!==sig(before)){A.rows=all;render()}}catch(e){}
+  }
+  setInterval(refetch,20000);document.addEventListener('visibilitychange',refetch);
 
   const draw=window.render;let at=[0,0];
   window.render=function(){const a=document.activeElement;if(a&&a.matches&&a.matches('.aqt td[contenteditable],[data-note]'))return;

@@ -180,14 +180,24 @@
       <div class="aqwrap tall" id="aqWrap"><table class="aqt main"><thead><tr><th class="n">#</th>${COLS.map(([k,h])=>`<th class="${k==='B'?'a':''}">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(({r,o})=>`<tr data-row="${esc(r.id)}" class="${o.AD>=7?'done':''}"${matches(r)?'':' hidden'}><th class="n">${r.pos}${isAdm()?`<button class="aqx" data-act="aqDel" data-id="${esc(r.id)}" aria-label="Delete row ${r.pos}">×</button>`:''}</th>${COLS.map(c=>cell(r,o,c)).join('')}</tr>`).join('')}</tbody></table></div>`;
   }
   function logView(name,title,first){
-    const rows=logSorted(name);
-    return `<div class="cvbar"><strong>${title}</strong><span class="grow"></span><button class="btn" data-act="aqSnap">Record today's figures</button></div><p class="note">Record today's figures writes this week's and this month's row from the live figures. A second run on the same day replaces that day's weekly row; each month keeps its latest run.</p>${table([first,...LOG],rows.map(r=>[name==='monthly'&&day(r.cells.A)!==null?monthName(day(r.cells.A)):show(r.cells.A),...LC.map(k=>fmtLog(k,r.cells[k]))]))}`;
+    const rows=of(name).sort((a,b)=>String(a.cells.A||'9999').localeCompare(String(b.cells.A||'9999'))||a.pos-b.pos);
+    const heads=[first,...LOG],body=rows.map((r,i)=>`<tr>${['A',...LC].map((k,j)=>`<td class="in" contenteditable="plaintext-only" spellcheck="false" data-id="${esc(r.id)}" data-col="${k}" data-log="${name}" aria-label="${esc(heads[j]+', row '+(i+1))}">${esc(logText(name,k,r.cells[k]))}</td>`).join('')}${isAdm()?`<td><button class="aqx" data-act="aqDel" data-id="${esc(r.id)}" aria-label="Delete row ${i+1}">×</button></td>`:''}</tr>`).join('');
+    return `<div class="cvbar"><strong>${title}</strong><span class="grow"></span><button class="btn sm ghost" data-act="aqAddLog" data-v="${name}">Add row</button><button class="btn" data-act="aqSnap">Record today's figures</button></div><p class="note">Click any cell and type; a change is saved when you leave it. Record today's figures writes this week's and this month's row from the live figures, replacing what is in that day's weekly row and this month's row.</p><div class="aqwrap"><table class="aqt"><thead><tr>${heads.map(h=>`<th>${esc(h)}</th>`).join('')}${isAdm()?'<th></th>':''}</tr></thead><tbody>${body}</tbody></table></div>`;
+  }
+  const logText=(name,k,v)=>k!=='A'?fmtLog(k,v):name==='monthly'&&day(v)!==null?monthName(day(v)):show(v);
+  /* A typed log value as stored, or null when it cannot be read. */
+  function logValue(name,k,v){
+    v=v.trim();if(v==='')return '';
+    if(k==='A'){const m=/^([a-z]{3})[a-z]*\s+(\d{4})$/i.exec(v),i=m?MON.findIndex(x=>x.toLowerCase()===m[1].toLowerCase()):-1;
+      const d=i>=0?m[2]+'-'+String(i+1).padStart(2,'0')+'-01':typed(v);if(day(d)===null||iso(day(d))!==d)return null;return name==='monthly'?d.slice(0,8)+'01':d}
+    const s=v.replace(/%$/,'').trim().replace(',','.');if(!/^\d+(\.\d+)?$/.test(s))return null;const n=Number(s);
+    return String((k==='E'||k==='F')&&(/%$/.test(v)||n>1)?n/100:n);
   }
   function settings(){
     const S=cfg(),ed=isAdm();
     return `<p class="note">${ed?'Used by every calculation on this page.':'Only an administrator can change these.'}</p><div class="aqwrap"><table class="aqt"><tbody>${SET.map(([k,l])=>`<tr><th>${esc(l)}</th><td class="${ed?'in':''}"${ed?` contenteditable="plaintext-only" data-set="${k}" aria-label="${esc(l)}"`:''}>${esc(S[k])}</td></tr>`).join('')}</tbody></table></div>`;
   }
-  const start=()=>{const r=of('start');return `<p class="banner">These notes came from the spreadsheet. This page does not sync with the Google Sheet: its scheduled tasks do not update the app. Use “Record today's figures” on a log tab instead.</p>${r.map(x=>`<p>${esc(x.cells.A)}</p>`).join('')}`};
+  const start=()=>{const r=of('start'),ed=isAdm();return `<p class="banner">These notes came from the spreadsheet. This page does not sync with the Google Sheet: its scheduled tasks do not update the app. Use “Record today's figures” on a log tab instead.</p>${ed?'<p class="note">Click a paragraph to edit it; a change is saved when you leave it.</p>':''}${r.map(x=>`<p class="aqn"${ed?` contenteditable="plaintext-only" data-note="${esc(x.id)}"`:''}>${esc(x.cells.A)}</p>`).join('')}${ed?'<button class="btn sm ghost" data-act="aqAddNote">Add paragraph</button>':''}`};
   const TABS=[['start','Start here'],['dash','Dashboard'],['list','To complete'],['weekly','Weekly log'],['monthly','Monthly log'],['settings','Settings']];
   VIEWS.afs=function(){
     load();
@@ -211,7 +221,16 @@
   /* Only the changed row's calculated cells are redrawn, so the cell being typed in next is not lost. */
   function refresh(r){const tr=document.querySelector(`.aqt tr[data-row="${CSS.escape(String(r.id))}"]`);if(!tr)return;const o=calc(r.cells);tr.classList.toggle('done',o.AD>=7);
     tr.querySelectorAll('td[data-calc]').forEach(td=>{const k=td.dataset.calc;td.textContent=disp(k,o[k]);td.className='c'+cls(k,o[k],o)})}
-  document.addEventListener('focusout',async e=>{const td=e.target;if(!td.matches||!td.matches('.aqt td[contenteditable]'))return;
+  document.addEventListener('focusout',async e=>{const td=e.target;if(!td.matches)return;
+    if(td.matches('[data-note]')){const r=find(td.dataset.note);if(!r||!isAdm())return;if(!await save(r,'A',td.innerText.replace(/\n$/,'').slice(0,2000)))td.textContent=r.cells.A||'';return}
+    if(!td.matches('.aqt td[contenteditable]'))return;
+    if(td.dataset.log){const r=find(td.dataset.id),k=td.dataset.col,name=td.dataset.log;if(!r)return;const old=r.cells[k];
+      if(td.textContent===String(logText(name,k,old)))return;
+      const v=logValue(name,k,td.innerText);
+      if(v===null)toast(k==='A'?'Type a date as dd/mm/yyyy'+(name==='monthly'?' or a month such as Dec 2026':''):'Enter a number');
+      else if(k==='A'&&v&&of(name).some(x=>x!==r&&x.cells.A===v))toast('There is already a row for that '+(name==='monthly'?'month':'date'));
+      else await save(r,k,v);
+      td.textContent=logText(name,k,r.cells[k]);return}
     let v=td.innerText.replace(/\n$/,'').slice(0,2000);
     if(td.dataset.set){if(!isAdm())return;const k=td.dataset.set;let r=of('settings')[0];
       if(k!=='A'&&!(parseFloat(v)>=0&&(!'BCD'.includes(k)||parseFloat(v)>0))){td.textContent=cfg()[k];return toast('Enter a number'+('BCD'.includes(k)?' above 0':''))}
@@ -234,9 +253,12 @@
     if(a==='aqTab'){A.tab=b.dataset.v;return render()}
     if(a==='aqRetry'){A.err='';return render()}
     if(a==='aqImport')return pick.click();
+    if(a==='aqAddLog'||a==='aqAddNote'){const name=a==='aqAddNote'?'start':b.dataset.v;if(name==='start'&&!isAdm())return;
+      try{const [r]=await insert([row(name,Math.max(0,...of(name).map(r=>r.pos))+1,{})]);render();
+        const c=document.querySelector(name==='start'?`[data-note="${CSS.escape(String(r.id))}"]`:`.aqt td[data-id="${CSS.escape(String(r.id))}"][data-col="A"]`);if(c)c.focus()}catch(x){toast('Could not add: '+x.message)}return}
     if(a==='aqAdd'){try{const pos=Math.max(0,...clients().map(r=>r.pos))+1,[r]=await insert([row('data',pos,{J:STAGES[0]})]);A.q='';A.stage='';A.who='';A.sort='row';render();
       const w=document.getElementById('aqWrap');if(w)w.scrollTop=w.scrollHeight;const c=document.querySelector(`.aqt td[data-id="${CSS.escape(String(r.id))}"][data-col="B"]`);if(c)c.focus()}catch(x){toast('Could not add: '+x.message)}return}
-    if(a==='aqDel'){const r=find(b.dataset.id);if(!r||!isAdm()||!confirm('Delete '+(r.cells.B||'row '+r.pos)+'? This cannot be undone.'))return;
+    if(a==='aqDel'){const r=find(b.dataset.id);if(!r||!isAdm()||!confirm('Delete '+(r.sheet==='afs:data'?r.cells.B||'row '+r.pos:'the row '+(show(r.cells.A)||'with no date'))+'? This cannot be undone.'))return;
       if(LIVE){const x=await sb().from('client_sheet').delete().eq('id',r.id);if(x.error)return toast('Could not delete: '+x.error.message)}A.rows.splice(A.rows.indexOf(r),1);return render()}
     if(a==='aqSnap'){if(A.busy)return;A.busy=true;try{await snap();toast("Today's figures recorded")}catch(x){toast('Could not record: '+x.message)}A.busy=false;return render()}
     if(a==='aqCsv'){const q=v=>{v=String(v==null?'':v);if(/^[=+\-@]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'},S=cfg();
@@ -245,14 +267,14 @@
   },true);
 
   const draw=window.render;let at=[0,0];
-  window.render=function(){const a=document.activeElement;if(a&&a.matches&&a.matches('.aqt td[contenteditable]'))return;
+  window.render=function(){const a=document.activeElement;if(a&&a.matches&&a.matches('.aqt td[contenteditable],[data-note]'))return;
     const w=document.getElementById('aqWrap');if(w)at=[w.scrollLeft,w.scrollTop];const r=draw.apply(this,arguments);const n=document.getElementById('aqWrap');if(n){n.scrollLeft=at[0];n.scrollTop=at[1]}return r};
   const st=document.createElement('style');st.textContent=`[data-aq-page] .cvbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}[data-aq-page] .cvbar select,[data-aq-page] .cvbar input{width:auto;margin:0}[data-aq-page] .cvbar .grow{flex:1}.aqtabs{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.aqgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:16px;margin:12px 0;align-items:start}
 .aqwrap{overflow:auto;border:1px solid #b8c0d4;background:#fff;color:#111;margin-bottom:12px}.aqwrap.tall{max-height:72vh}.aqt{border-collapse:separate;border-spacing:0;width:100%;font-size:12px}.aqt th,.aqt td{border-right:1px solid #cbd2e1;border-bottom:1px solid #cbd2e1;padding:5px 7px;text-align:left;vertical-align:top;background:#fff;color:#111;text-transform:none}
 .aqt thead th{background:#1c3a5e;color:#fff;position:sticky;top:0;z-index:3}.aqt.main{width:auto}.aqt.main th,.aqt.main td{min-width:96px;max-width:260px;white-space:pre-wrap;overflow-wrap:anywhere}.aqt.main .n{min-width:48px;width:48px;max-width:48px;box-sizing:border-box;position:sticky;left:0;z-index:2;white-space:nowrap;background:#e8ecf5;color:#111}
 .aqt.main .a{position:sticky;left:48px;z-index:2;min-width:220px;font-weight:600}.aqt.main thead .n,.aqt.main thead .a{z-index:4}.aqt.main thead .n{background:#1c3a5e;color:#fff}.aqt td.in{background:#e3efff}.aqt td:focus{outline:2px solid #0b3bb5;outline-offset:-2px}.aqt td.in select{border:0;background:transparent;color:#111;font-size:12px;width:100%;min-width:130px}
 .aqt tr.done td{background:#e3e3e3;color:#555}.aqt td.r-OVERDUE,.aqt tr td.r-OVERDUE{background:#f4b6b6;font-weight:700}.aqt td.r-RED{background:#f8cbcb}.aqt td.r-AMBER{background:#ffe9a8}.aqt td.r-GREEN{background:#cdebc8}.aqt td.warn{color:#8a5300;font-weight:700}.aqt td.bad{color:#c00000;font-weight:700}.aqx{border:0;background:none;color:#b3261e;cursor:pointer;padding:0 0 0 4px;font-size:14px;line-height:1}
-.aqch{margin:0 0 12px;background:#fff;border:1px solid #cbd2e1;border-radius:10px;padding:10px;color:#14202a}.aqch figcaption{font-weight:700;margin-bottom:6px}.aqch svg{max-width:640px;display:block;margin:auto}`;document.head.appendChild(st);
+.aqn[contenteditable]{background:#e3efff;color:#111;border-radius:6px;padding:6px 8px;min-height:1.4em;white-space:pre-wrap}.aqch{margin:0 0 12px;background:#fff;border:1px solid #cbd2e1;border-radius:10px;padding:10px;color:#14202a}.aqch figcaption{font-weight:700;margin-bottom:6px}.aqch svg{max-width:640px;display:block;margin:auto}`;document.head.appendChild(st);
   if(typeof ICON!=='undefined')ICON.afs='<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>';
   [NAV.adm,NAV.emp].forEach(nav=>{const g=nav&&nav.find(x=>x[0]==='Clients');if(g&&!g[1].some(x=>x[0]==='afs'))g[1].splice(2,0,['afs','AFS tracker'])});
   window.VIRTUOSO_AFS={_state:()=>A,calc,stats};

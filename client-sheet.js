@@ -135,10 +135,10 @@
   if(typeof ICON!=='undefined')ICON.taskcodes='<path d="M3 6h6l2 2h10v11H3z"/><path d="M8 13h8M8 16h5"/>';
   [NAV.adm,NAV.emp].forEach(nav=>{const g=nav&&nav.find(x=>x[0]==='Clients');if(g&&!g[1].some(x=>x[0]==='taskcodes'))g[1].splice(1,0,['taskcodes','Task codes'])});
   VIEWS.clientlist=function(){X.view='clients';
-    const tabs=`<div class="xstabs" role="tablist"><button class="btn sm${X.tab==='sheet'?'':' ghost'}" role="tab" data-act="xsTab" data-v="sheet">Spreadsheet</button><button class="btn sm${X.tab==='list'?'':' ghost'}" role="tab" data-act="xsTab" data-v="list">Client register</button></div>`;
+    const tabs=`<div class="xstabs" role="tablist"><button class="btn sm${X.tab==='sheet'?'':' ghost'}" role="tab" data-act="xsTab" data-v="sheet">Spreadsheet</button><button class="btn sm${X.tab==='list'?'':' ghost'}" role="tab" data-act="xsTab" data-v="list">Client register</button>${window.VIRTUOSO_ITAS?`<button class="btn sm${X.tab==='itas'?'':' ghost'}" role="tab" data-act="xsTab" data-v="itas">ITAS logins</button>`:''}</div>`;
     if(X.tab==='list')return tabs+base();
     const hero=window.VIRTUOSO_UI&&VIRTUOSO_UI.hero?VIRTUOSO_UI.hero({title:'Client list',sub:'The firm’s client spreadsheet, editable.',icon:'folder',gold:4}):'<h2>Client list</h2>';
-    return hero+tabs+sheet();
+    return hero+tabs+(X.tab==='itas'&&window.VIRTUOSO_ITAS?VIRTUOSO_ITAS.view():sheet());
   };
   /* Redraws elsewhere in the app must not wipe a cell that is being typed in or jump the scroll position. */
   const draw=window.render;let pos=[0,0];

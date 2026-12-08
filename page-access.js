@@ -31,21 +31,22 @@
     {key:'secretarial',label:'Secretarial',group:'Money',note:'BIPA forms and secretarial templates.'},
     {key:'studio',label:'Customize',group:'Account',note:'Dashboard widgets, new pages and menu changes.'}];
   const KEYS=PAGES.map(p=>p.key);
+  const OPEN=['sheets'];                              /* open to every employee, no grant needed (it sits under My work) */
   const mine=()=>{const u=me();return u&&Array.isArray(u.perms)?u.perms.filter(k=>KEYS.includes(k)):[]};
-  const has=k=>!!me()&&(isAdm()||mine().includes(k));
+  const has=k=>!!me()&&(isAdm()||OPEN.includes(k)||mine().includes(k));
   const canPetty=()=>has('receipts')||has('sheets')||has('petty');
   const canForms=()=>has('formbuilder');
 
   /* ---------- the employee's menu ---------- */
   function inject(){
     if(!me()||me().type!=='emp'||typeof NAV==='undefined'||!NAV.emp)return;
-    const granted=PAGES.filter(p=>mine().includes(p.key));
+    const granted=PAGES.filter(p=>mine().includes(p.key)&&!OPEN.includes(p.key));
     NAV.emp=NAV.emp.filter(g=>g[0]!==GROUP);
     if(!granted.length)return;
     const labels=granted.map(p=>p.label.toLowerCase().replace(/[^a-z]/g,''));
     /* an empty added page with the same name as a real page is tucked away; the real one takes its place */
     NAV.emp=NAV.emp.map(g=>[g[0],g[1].filter(x=>!(String(x[0]).startsWith('cp_')&&labels.includes(String(x[1]).toLowerCase().replace(/[^a-z]/g,''))))]).filter(g=>g[1].length);
-    NAV.emp.forEach(g=>{g[1]=g[1].filter(x=>!KEYS.includes(x[0]))});
+    NAV.emp.forEach(g=>{g[1]=g[1].filter(x=>OPEN.includes(x[0])||!KEYS.includes(x[0]))});
     const at=Math.min(2,NAV.emp.length);
     NAV.emp.splice(at,0,[GROUP,granted.map(p=>[p.key,p.label])]);
   }
@@ -53,8 +54,8 @@
   setInterval(()=>{                                   /* keeps the menu right after sign-in, a config change or a grant */
     const u=me();const s=u?u.id+'|'+mine().join(','):'';
     if(!u||u.type!=='emp'){sig=s;return}
-    const has_=NAV.emp.some(g=>g[0]===GROUP);
-    if(s!==sig||(mine().length&&!has_)||(!mine().length&&has_)){sig=s;inject();render()}
+    const has_=NAV.emp.some(g=>g[0]===GROUP),want=mine().some(k=>!OPEN.includes(k));
+    if(s!==sig||want!==has_){sig=s;inject();render()}
   },1000);
   /* people change while signed in: look again once a minute */
   setInterval(async()=>{
@@ -85,12 +86,12 @@
   function panel(A){
     if(X.uid!==A.sel)loadFor(A.sel);
     const name=((A.emps||[]).find(u=>u.id===A.sel)||{}).name||'this employee';
-    const left=PAGES.filter(p=>!X.perms.includes(p.key)),groups=[...new Set(left.map(p=>p.group))];
+    const left=PAGES.filter(p=>!X.perms.includes(p.key)&&!OPEN.includes(p.key)),groups=[...new Set(left.map(p=>p.group))];
     const pend=X.pending&&pageOf(X.pending.key);
     const conf=pend?(X.pending.mode==='add'
       ?`<div class="pxconf" role="alert"><b>Give ${esc(name)} full access to ${esc(pend.label)}?</b><div class="note" style="margin:4px 0 8px">${esc(pend.note)} They get the <b>real page</b>, the same one you use, with the same data and actions, in their menu under <b>${GROUP}</b>. They do not become an administrator and cannot open any other admin page.</div><div class="row" style="display:flex;gap:8px"><button class="btn" type="button" data-act="pxGo" ${X.busy?'disabled':''}>${X.busy?'Saving…':'Give full access'}</button><button class="btn ghost" type="button" data-act="pxCancel">Cancel</button></div></div>`
       :`<div class="pxconf" role="alert"><b>Remove ${esc(name)}'s access to ${esc(pend.label)}?</b><div class="note" style="margin:4px 0 8px">The page disappears from their menu and they can no longer use its data.</div><div class="row" style="display:flex;gap:8px"><button class="btn danger" type="button" data-act="pxGo" ${X.busy?'disabled':''}>${X.busy?'Saving…':'Remove access'}</button><button class="btn ghost" type="button" data-act="pxCancel">Cancel</button></div></div>`):'';
-    const have=PAGES.filter(p=>X.perms.includes(p.key));
+    const have=PAGES.filter(p=>X.perms.includes(p.key)&&!OPEN.includes(p.key));
     return `<div class="panel" style="margin-top:12px"><h3 style="margin:0 0 4px">Pages with full access</h3>
       <div class="note" style="margin-bottom:8px">Choose any admin page from the list, then confirm. ${esc(name)} gets the real page in their menu under <b>${GROUP}</b>, without becoming an administrator.</div>
       ${!X.ready?'<p class="note" style="margin:0">Loading…</p>':`<label class="note" for="pxPick" style="display:block;margin-bottom:4px">Give access to a page</label>

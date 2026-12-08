@@ -42,7 +42,15 @@
   }
   async function save(json){
     S.busy=true;
-    const r=await sb().from('app_settings').upsert({key:KEY,value:JSON.parse(json)});
+    /* many people use the sheet: write only the months changed here, on top of what is saved now */
+    const mine=JSON.parse(json),was=S.last?JSON.parse(S.last):{};
+    const cur=await sb().from('app_settings').select('value').eq('key',KEY);
+    let r=cur;
+    if(!cur.error){
+      const value=Object.assign({},cur.data&&cur.data[0]&&cur.data[0].value);
+      Object.keys(mine).forEach(k=>{if(JSON.stringify(mine[k])!==JSON.stringify(was[k]))value[k]=mine[k]});
+      r=await sb().from('app_settings').upsert({key:KEY,value});
+    }
     S.busy=false;
     if(r.error){S.status='Could not save the sheets.';if(typeof toast==='function')toast('Could not save the petty cash sheet. Check your connection.');return}
     S.last=json;S.status='Saved';

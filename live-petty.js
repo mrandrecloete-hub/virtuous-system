@@ -203,7 +203,7 @@
     const open=adv.filter(a=>a.status==='Open'),od=adv.filter(isOver),diffs=adv.filter(a=>a.status==='Settled with difference');
     const rows=adv.map(a=>{const [st,c]=stat(a),done=a.status!=='Open';
       const settle=!done?`<form class="settle" id="pfSettle-${esc(a.id)}"><div class="row"><input name="spent" type="number" min="0" max="${a.amount}" step="0.01" placeholder="Spent" aria-label="Amount spent" style="width:92px"><input name="ret" type="number" min="0" step="0.01" placeholder="Change back" aria-label="Change returned" style="width:108px"><button class="btn sm" type="submit">Settle</button></div><div class="note" id="pfCalc-${esc(a.id)}">Enter what was spent to see the change due back.</div></form>`:'';
-      return `<tr><td>${esc(fd(a.taken_on))}<div class="note">${a.taken_at?esc(new Date(a.taken_at).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})):''}</div></td>${adm?`<td>${esc(nm[who_(a)]||'Unknown')}${a.person_id?'<div class="note">No dashboard</div>':''}</td>`:''}<td>${esc(a.purpose||'')}</td><td class="n">${f2(a.amount)}</td>
+      return `<tr><td>${esc(fd(a.taken_on))}<div class="note">${a.taken_at?esc(new Date(a.taken_at).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})):''}</div><button class="btn sm ghost" type="button" data-act="pfCashDate" data-id="${esc(a.id)}">Edit date</button></td>${adm?`<td>${esc(nm[who_(a)]||'Unknown')}${a.person_id?'<div class="note">No dashboard</div>':''}</td>`:''}<td>${esc(a.purpose||'')}</td><td class="n">${f2(a.amount)}</td>
         <td class="n">${done?f2(a.spent):'-'}</td><td class="n">${done?f2(a.expected):'-'}</td><td class="n">${done?f2(a.returned):'-'}</td><td class="n">${done?(+a.diff===0?'0.00':(a.diff>0?'+':'')+f2(a.diff)):'-'}</td>
         <td>${pill(st,c)}</td><td>${settle}${adm&&!done&&!a.person_id?`<button class="btn sm" type="button" data-act="pfRemind" data-id="${esc(a.id)}" aria-label="Send a reminder to ${esc(nm[a.user_id]||'this person')}" style="margin:6px 6px 0 0">Send reminder</button>`:''}${adm?`<button class="btn sm ghost" type="button" data-act="pfCashDel" data-id="${esc(a.id)}" aria-label="Delete this cash entry" style="color:var(--bad);margin-top:${done?0:6}px">Delete</button>`:''}</td></tr>`}).join('');
     const byPerson=adm?`<div class="panel"><h3>Who has taken cash</h3><div class="tbl"><table style="min-width:560px"><thead><tr><th>Employee</th><th class="n">Taken this month</th><th class="n">Still to settle</th><th>Status</th><th>Last taken</th></tr></thead><tbody>
@@ -227,7 +227,7 @@
       ${adm?`<label>Taken by<select id="pfWho">${ppl.filter(p=>p.access_enabled).map(p=>`<option value="${esc(p.id)}" ${p.id===me.id?'selected':''}>${esc(p.name)}</option>`).join('')}${pep.map(p=>`<option value="pp:${esc(p.id)}">${esc(p.name)} (no dashboard)</option>`).join('')}</select></label>`
         :`<label>Your name<input value="${esc(me.name)}" readonly aria-readonly="true"></label>`}
       <label>Amount (N$)<input id="pfAmt" type="number" min="1" step="0.01"></label>
-      ${adm?`<label>Date taken<input id="pfDate" type="date" value="${esc(today())}" max="${esc(today())}"></label>`:''}
+      <label>Date taken<input id="pfDate" type="date" value="${esc(S.cdate||today())}" max="${esc(today())}"></label>
       <label>What it is for<input id="pfWhy" placeholder="e.g. Courier and fuel" maxlength="200"></label>
       <button class="btn" type="submit">Record cash taken</button></form><div class="err" id="pfErr" role="alert"></div>${adm&&S.ppErr?`<div class="banner" role="alert" style="border-left-color:var(--bad);background:var(--bad-soft);margin-top:8px"><b>Staff without a dashboard (Mara) are not available yet.</b> ${/petty_people|schema cache|relation|column/i.test(S.ppErr)?'Run database migration 0038 in the Supabase SQL editor, then reload.':esc(S.ppErr)}</div>`:''}${adm?`<details${S.ppErr?' open':''} style="margin-top:10px"><summary style="cursor:pointer;font-weight:700">Staff without a dashboard (${pep.length})</summary>
       <p class="note" style="margin:6px 0">People who work here but do not sign in can still have petty cash booked for them. They appear in the list above as "(no dashboard)".</p>
@@ -282,6 +282,15 @@
     if(r.error)return toast('Could not delete that entry. Try again.');
     S.adv=null;toast('Cash entry deleted');render();
   }
+  function editDate(id){
+    const a=(S.adv||[]).find(x=>x.id===id);if(!a||!(isAdm()||a.user_id===state.user.id))return;
+    askDate(a.taken_on,today(),async d=>{
+      const r=await sb().rpc('set_advance_date',{p_id:id,p_date:d});
+      if(r.error)return toast(/set_advance_date|schema cache|function/i.test(r.error.message||'')?'Changing dates needs database migration 0049.':'Could not change the date. Try again.');
+      S.adv=null;toast('Date saved');render();
+    });
+  }
+  document.addEventListener('input',e=>{if(e.target.id==='pfDate')S.cdate=e.target.value},true);
   /* ---------- Events (capture phase so they win over the demo handlers) ---------- */
   document.addEventListener('change',e=>{
     const t=e.target;
@@ -298,6 +307,7 @@
     if(d.act==='pfOpen')return openDoc(d.id);
     if(d.act==='pfDel')return delDoc(d.id);
     if(d.act==='pfCashDel')return delCash(d.id);
+    if(d.act==='pfCashDate')return editDate(d.id);
     if(d.act==='pfPpAdd')return addPerson();
     if(d.act==='pfPpDel')return delPerson(d.id);
     if(d.act==='pfRemind'){const a=(S.adv||[]).find(x=>x.id===d.id);return a&&remind(a.user_id,[a])}
@@ -341,7 +351,7 @@
       const amt=Math.round(parseFloat($('#pfAmt').value)*100)/100,why=$('#pfWhy').value.trim();
       if(!(amt>=1))return err('pfErr','Enter an amount of N$ 1 or more.');if(!why)return err('pfErr','Say what the cash is for.');
       const row={amount:amt,purpose:why,taken_on:today()};if(isAdm()&&$('#pfWho')){const w=$('#pfWho').value;if(w.startsWith('pp:')){row.user_id=null;row.person_id=w.slice(3)}else row.user_id=w}
-      if(isAdm()&&$('#pfDate')){const d=$('#pfDate').value;
+      if($('#pfDate')){const d=$('#pfDate').value;
         if(!/^\d{4}-\d{2}-\d{2}$/.test(d))return err('pfErr','Choose the date the cash was taken.');
         if(d>today())return err('pfErr','The date cannot be in the future.');
         row.taken_on=d;if(d!==today()){const n=new Date();row.taken_at=new Date(d+'T'+String(n.getHours()).padStart(2,'0')+':'+String(n.getMinutes()).padStart(2,'0')+':00').toISOString()}}
@@ -349,7 +359,7 @@
       const r=await sb().from('cash_advances').insert(row);
       S.busy=false;lockAll(false);
       if(r.error)return err('pfErr','Could not record that. Try again.');
-      S.adv=null;toast('Cash recorded');return render();
+      S.adv=null;S.cdate='';toast('Cash recorded');return render();
     }
     const id=f.slice(9),a=(S.adv||[]).find(x=>x.id===id),el=e.target.elements;
     const sp=Math.round(parseFloat(el.spent.value)*100)/100,rt=Math.round(parseFloat(el.ret.value)*100)/100,box=document.getElementById('pfCalc-'+id);

@@ -508,7 +508,7 @@ const ICON={
 const KYC_ALLOWED=['barry@virtuoso.com.na','ecrypted5@gmail.com'];
 function kycAllowed(){const u=state.user;return !!(u&&((u.email&&KYC_ALLOWED.includes(u.email.toLowerCase()))||(u.type==='emp'&&window.VIRTUOSO_PERMS&&VIRTUOSO_PERMS.has('kyc'))));}
 const NAV={
- emp:[['Overview',[['dash','Dashboard'],['alerts','Alerts']]],['My work',[['time','Timesheet'],['requests','Requests'],['leave','Leave'],['slip','Payslips'],['stationery','Stationery list'],['cash','Petty cash']]]],
+ emp:[['Overview',[['dash','Dashboard'],['alerts','Alerts']]],['My work',[['time','Timesheet'],['requests','Requests'],['leave','Leave'],['slip','Payslips'],['stationery','Stationery list'],['cash','Petty cash'],['sheets','Petty cash sheet']]]],
  adm:[['Overview',[['dash','Dashboard'],['reports','Reports'],['alerts','Alerts']]],['People',[['kyc','Client KYC'],['leave','Leave'],['approvals','Approvals'],['activity','Activity'],['audit','Audit log']]],['Money',[['receipts','Receipts'],['sheets','Petty cash sheet'],['petty','Reconcile'],['cash','Petty cash'],['clients','Timesheet']]],['Office',[['stationery','Stationery list']]]]};
 function pending(){return state.approvals.filter(a=>a.status==='Pending').length}
 function paintTabs(){
@@ -932,7 +932,7 @@ function vSheets(){
     <div class="tiles" style="margin-bottom:12px"><div class="tile"><b>${m.sheet.length}</b><span>Lines</span></div><div class="tile"><b>${NAD(tot)}</b><span>Sheet total</span></div>
       <div class="tile"><label>Opening float (N$)<input id="opening" type="number" min="0" step="100" value="${m.opening}" ${dis}></label></div><div class="tile"><b>${NAD(m.opening-tot)}</b><span>Closing balance</span></div></div>
     <div class="tbl"><table style="min-width:560px"><thead><tr><th>Date</th><th>Description</th><th>Vendor</th><th class="n">Amount</th><th></th></tr></thead><tbody>
-    ${m.sheet.length?m.sheet.map(l=>`<tr><td>${fmtD(l.date)}</td><td>${esc(l.desc)}</td><td>${esc(l.vendor)}</td><td class="n">${l.amt.toFixed(2)}</td><td><button class="btn sm bad" data-act="removeLine" data-id="${l.id}" ${dis}>Remove</button></td></tr>`).join(''):'<tr><td colspan="5" class="note">No lines yet. Upload a sheet or add a line below.</td></tr>'}
+    ${m.sheet.length?m.sheet.map(l=>`<tr><td><input type="date" value="${esc(l.date)}" data-linedate="${l.id}" aria-label="Date of ${esc(l.desc)}" ${dis}></td><td>${esc(l.desc)}</td><td>${esc(l.vendor)}</td><td class="n">${l.amt.toFixed(2)}</td><td><button class="btn sm bad" data-act="removeLine" data-id="${l.id}" ${dis}>Remove</button></td></tr>`).join(''):'<tr><td colspan="5" class="note">No lines yet. Upload a sheet or add a line below.</td></tr>'}
     </tbody></table></div>
     <h3 style="margin-top:16px">Add a line by hand</h3>
     <form class="form" id="lineForm" novalidate><fieldset ${dis} class="form" style="grid-column:1/-1">
@@ -942,6 +942,20 @@ function vSheets(){
       <label>Amount (N$)<input id="sAmt" type="number" min="0" step="0.01"></label>
       <button class="btn" type="submit">Add line</button></fieldset></form><div class="err" id="sErr" role="alert"></div></div></div>`;
 }
+/* Saved when the field is left (a date being typed passes through half-finished years). A line given a date in another month moves to that month. */
+function setLineDate(id,date){
+  const m=M(),l=m.sheet.find(x=>x.id===id);if(!l||date===l.date)return;
+  const k=date.slice(0,7),to=k===state.month?m:state.pcm[k];
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!MONTHS.includes(k)){toast('Choose a date in '+fyOf(state.month));return render()}
+  if(m.locked||(to&&to.locked)){toast('That month is locked');return render()}
+  const dest=to||(state.pcm[k]={sheet:[],receipts:[],sheetFile:null,overrides:{},links:{},locked:false,opening:3000});
+  if(dest!==m){m.sheet=m.sheet.filter(x=>x!==l);Object.keys(m.links).forEach(r=>{if(m.links[r]===id)delete m.links[r]});delete m.overrides[id];dest.sheet.push(l)}
+  l.date=date;dest.sheet.sort((a,b)=>a.date.localeCompare(b.date));
+  logA('Petty cash sheet date changed',(l.desc||'')+' to '+date);
+  toast(dest===m?'Date saved':'Line moved to '+monthLabel(k));render();
+}
+document.addEventListener('focusout',e=>{const t=e.target;if(t&&t.dataset&&t.dataset.linedate){const id=t.dataset.linedate,v=t.value;setTimeout(()=>setLineDate(id,v),0)}});
+document.addEventListener('keydown',e=>{const t=e.target;if(e.key==='Enter'&&t&&t.dataset&&t.dataset.linedate)t.blur()});
 function parseCSV(text){
   const first=text.split(/\r?\n/)[0]||'',d=(first.split(';').length>first.split(',').length)?';':',';
   const rows=[];let row=[],cur='',q=false;
@@ -1142,6 +1156,23 @@ async function loadStatList(f){
 }
 
 /* ---------- Petty cash (cash taken) ---------- */
+/* small dialog to change the date of a cash entry; it sits outside #view so background redraws cannot reset it */
+function askDate(value,max,save){
+  const old=document.getElementById('dtOv');if(old)old.remove();
+  const o=document.createElement('div');o.id='dtOv';o.setAttribute('role','dialog');o.setAttribute('aria-label','Change date');
+  o.style.cssText='position:fixed;inset:0;z-index:9999;background:rgba(10,20,40,.6);display:flex;align-items:center;justify-content:center;padding:12px';
+  o.innerHTML='<div class="panel" style="width:100%;max-width:320px"><h3>Change date</h3><label>Date taken<input type="date" id="dtIn"></label><div class="err" role="alert"></div><div class="row" style="margin-top:10px"><button class="btn" type="button" id="dtOk">Save date</button><button class="btn ghost" type="button" id="dtNo">Cancel</button></div></div>';
+  document.body.appendChild(o);
+  const i=o.querySelector('#dtIn');i.value=value;i.max=max;i.focus();
+  o.addEventListener('click',e=>{
+    if(e.target===o||e.target.id==='dtNo')return o.remove();
+    if(e.target.id!=='dtOk')return;
+    const v=i.value,err=o.querySelector('.err');
+    if(!/^20\d{2}-\d{2}-\d{2}$/.test(v))return err.textContent='Choose a date.';
+    if(v>max)return err.textContent='The date cannot be in the future.';
+    o.remove();if(v!==value)save(v);
+  });
+}
 function cashStatus(a){return a.status==='Open'?(isOverdue(a)?['Overdue, change not reported','bad']:['Open, change due by '+fmtD(addDays(a.date,1)),'warn']):a.status==='Settled'?['Settled','ok']:['Settled with difference','bad']}
 function cashBanner(){
   if(!state.user||state.user.type!=='emp')return '';
@@ -1166,7 +1197,7 @@ function vCash(){
   const f2=n=>(Math.round(n*100)/100).toFixed(2);
   const rows=list.map(a=>{const [st,c]=cashStatus(a),p=byId(a.uid),done=a.status!=='Open';
     const settle=!done?`<form class="settle" id="settle-${a.id}"><div class="row"><input name="spent" type="number" min="0" max="${a.amount}" step="0.01" placeholder="Spent" aria-label="Amount spent" style="width:92px"><input name="ret" type="number" min="0" step="0.01" placeholder="Change back" aria-label="Change returned" style="width:108px"><button class="btn sm" type="submit">Settle</button></div><div class="note" id="calc-${a.id}">Enter what was spent to see the change due back.</div></form>`:'';
-    return `<tr><td>${fmtD(a.date)}<div class="note">${hhmm(a.at)}</div></td>${adm?`<td>${esc(p.name)}</td>`:''}<td>${esc(a.purpose)}</td><td class="n">${f2(a.amount)}</td>
+    return `<tr><td>${fmtD(a.date)}<div class="note">${hhmm(a.at)}</div><button class="btn sm ghost" type="button" data-act="cashDate" data-id="${a.id}">Edit date</button></td>${adm?`<td>${esc(p.name)}</td>`:''}<td>${esc(a.purpose)}</td><td class="n">${f2(a.amount)}</td>
       <td class="n">${done?f2(a.spent):'-'}</td><td class="n">${done?f2(a.expected):'-'}</td><td class="n">${done?f2(a.returned):'-'}</td><td class="n">${done?(a.diff===0?'0.00':(a.diff>0?'+':'')+f2(a.diff)):'-'}</td>
       <td>${pill(st,c)}</td><td>${settle}${adm&&!done&&!(p&&p.noLogin)?`<button class="btn sm" type="button" data-act="cashRemind" data-id="${a.id}" style="margin:6px 6px 0 0">Send reminder</button>`:''}${adm?`<button class="btn sm ghost" type="button" data-act="cashDel" data-id="${a.id}" aria-label="Delete this cash entry" style="color:var(--bad);margin-top:${done?0:6}px">Delete</button>`:''}</td></tr>`}).join('');
   return `<h2>Petty cash</h2><p class="sub">Record every time petty cash is taken. Afterwards, record what was spent and the change brought back. The app works out the change due. If change is not reported by the end of the next day, the admin gets an alert.</p>
@@ -1181,7 +1212,7 @@ function vCash(){
   <div class="panel"><h3>Record cash taken</h3><form class="form" id="cashForm" novalidate>
     ${!adm?`<label>Your name<input id="cWhoName" value="${esc(me.name)}" readonly aria-readonly="true"></label>`:''}${adm?`<label>Taken by<select id="cWho">${staff().filter(u=>u.access||u.noLogin).map(u=>`<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select></label>`:''}
     <label>Amount (N$)<input id="cAmt" type="number" min="1" step="0.01"></label>
-    ${adm?`<label>Date taken<input id="cDate" type="date" value="${state.today}" max="${state.today}"></label>`:''}
+    <label>Date taken<input id="cDate" type="date" value="${state.today}" max="${state.today}"></label>
     <label>What it is for<input id="cWhy" placeholder="e.g. Courier and fuel"></label>
     <button class="btn" type="submit">Record cash taken</button></form><div class="err" id="cErr" role="alert"></div></div>
   <div class="panel"><h3>${adm?'All cash taken':'My cash taken'}</h3><div class="tbl"><table style="min-width:${adm?1120:1000}px"><thead><tr><th>When</th>${adm?'<th>Employee</th>':''}<th>For</th><th class="n">Taken</th><th class="n">Spent</th><th class="n">Change due</th><th class="n">Change back</th><th class="n">Difference</th><th>Status</th><th>Settle</th></tr></thead><tbody>
@@ -1531,6 +1562,7 @@ document.addEventListener('click',async e=>{
   if(a==='removeClient'){const c=state.clients.find(x=>x.id===id);const used=state.users.some(u=>(state.data[u.id]?.entries||[]).some(e=>e.client===c.name));if(used)return toast('Time is logged against '+c.name+'. Set it to Not billable instead.');state.clients=state.clients.filter(x=>x.id!==id);toast('Client removed')}
   if(a==='cashRemind'){const x=state.advances.find(v=>v.id===id);if(x){const p=byId(x.uid),nm=p?p.name:'the employee',txt='Reminder from '+state.user.name+': you took '+NAD(x.amount)+(x.purpose?' for '+x.purpose:'')+' on '+fmtD(x.date)+' and the change has not been reported. Please settle it on the Petty cash page.';
     remindDialog({name:nm,how:'It will appear in their Alerts. You can change the wording first.',text:txt,send:async t=>{notifyTo(x.uid,'Cash',t);logA('Cash reminder sent',nm+', '+NAD(x.amount));toast('Reminder sent to '+nm+' (it shows in their Alerts)');render()}})}}
+  if(a==='cashDate'){const x=state.advances.find(v=>v.id===id);if(x&&(state.role==='adm'||x.uid===state.user.id))askDate(x.date,state.today,d=>{const t=new Date(x.at);x.at=new Date(d+'T'+String(t.getHours()).padStart(2,'0')+':'+String(t.getMinutes()).padStart(2,'0')+':00');x.date=d;logA('Cash entry date changed',(x.purpose||'')+' to '+d);toast('Date saved');render()});return}
   if(a==='cashDel'){const i=state.advances.findIndex(x=>x.id===id);if(i>=0&&confirm('Delete this cash entry? This cannot be undone.')){logA('Cash entry deleted',state.advances[i].purpose||'');state.advances.splice(i,1);toast('Cash entry deleted')}}
   if(a==='nextDay'){state.today=addDays(state.today,1);toast('Demo date is now '+fmtD(state.today))}
   if(a==='verifyR'){const r=M().receipts.find(x=>x.id===id);if(r.status!=='Verified'&&!(r.vendor.trim()&&r.amt>0))return toast('Add the vendor and amount first');r.status=r.status==='Verified'?'Needs review':'Verified'}
@@ -1632,7 +1664,7 @@ document.addEventListener('submit',e=>{
     if(!(amt>0))return err.textContent='Enter the amount taken.';
     if(why.length<2)return err.textContent='Say what the cash is for.';
     const who=state.role==='adm'?$('#cWho').value:state.user.id;
-    let dt=state.today;if(state.role==='adm'&&$('#cDate')&&$('#cDate').value){dt=$('#cDate').value;if(dt>state.today)return err.textContent='The date cannot be in the future.'}
+    let dt=state.today;if($('#cDate')&&$('#cDate').value){dt=$('#cDate').value;if(dt>state.today)return err.textContent='The date cannot be in the future.'}
     const nowT=new Date(),at=dt===state.today?nowT:new Date(dt+'T'+String(nowT.getHours()).padStart(2,'0')+':'+String(nowT.getMinutes()).padStart(2,'0')+':00');
     state.advances.push({id:uid(),uid:who,date:dt,at,amount:amt,purpose:why,status:'Open'});
     queue();toast(NAD(amt)+' recorded for '+byId(who).name.split(' ')[0]+'. Change is due back by '+fmtD(addDays(dt,1))+'.');render();return;
